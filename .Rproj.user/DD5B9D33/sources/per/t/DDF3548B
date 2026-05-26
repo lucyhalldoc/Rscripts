@@ -1,0 +1,28 @@
+{
+    "id": "DDF3548B",
+    "path": null,
+    "project_path": null,
+    "type": "object_explorer",
+    "hash": "0",
+    "contents": "",
+    "dirty": false,
+    "created": 1773176108902.0,
+    "source_on_save": false,
+    "relative_order": 2,
+    "properties": {
+        "id": "0850f4480fb6482e85aa0e9c89698707",
+        "name": "res",
+        "title": "res",
+        "language": "R",
+        "source_window_id": "",
+        "Source": "Source"
+    },
+    "folds": "",
+    "lastKnownWriteTime": 33214498231025763,
+    "encoding": "",
+    "collab_server": "",
+    "source_window": "",
+    "last_content_update": 1773176108902,
+    "read_only": false,
+    "read_only_alternatives": []
+}

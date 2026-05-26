@@ -1,0 +1,17 @@
+"0",""
+"0","ggplot(daily_data_farm_summary, aes(x = CALENDARDATE,"
+"0","             y = MEDIUMSTRESSDURATIONINSECONDS_mean,"
+"0","             colour = Farm_code,"
+"0","             group = Farm_code,)) +"
+"0","  geom_line(alpha = 0.3) +"
+"0","  geom_smooth(se = FALSE, method = ""loess"", span = 0.3, linewidth = 1) +"
+"0","  labs("
+"0","    title = ""Average daily stress score by farm over time"","
+"0","    x = ""Date"","
+"0","    y = ""Average Stress Level (mean)"","
+"0","    colour = ""Farm code"""
+"0","  ) +"
+"0","  theme_minimal()"
+"2","Error in (function (filename = ""Rplot%03d.png"", width = 480, height = 480,  : 
+  unable to start png() device
+"

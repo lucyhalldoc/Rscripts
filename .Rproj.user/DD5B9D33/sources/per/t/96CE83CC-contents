@@ -1,0 +1,58 @@
+
+
+
+sample_size_prop <- function(N, p = 0.5, E = 0.05, conf = 0.95, RR = 1) {
+  stopifnot(N > 0, p >= 0, p <= 1, E > 0, conf > 0, conf < 1, RR > 0, RR <= 1)
+  
+  
+  # Z-score from the normal approximation
+  alpha <- 1 - conf
+  Z <- qnorm(1 - alpha / 2)
+  
+  # Infinite-population sample size
+  n0 <- (Z^2 * p * (1 - p)) / (E^2)
+  
+  # Finite Population Correction (FPC)
+  n_fpc <- n0 / (1 + (n0 - 1) / N)
+  
+  # Round up respondents required
+  n_required <- ceiling(n_fpc)
+  
+  # Invitations to achieve n_required under response rate RR
+  n_to_call <- ceiling(n_required / RR)
+  
+  # Compose a helpful summary
+  msg <- sprintf(
+    paste0(
+      "Inputs: N=%d, p=%.3f, E=%.3f, conf=%.1f%%, RR=%.1f%%\n",
+      "Z = %.3f\n",
+      "n0 (no FPC) = %.2f\n",
+      "n (with FPC) = %.2f -> required responses = %d\n",
+      "Invitations needed at RR = %.1f%% : %d"
+    ),
+    N, p, E, conf * 100, RR * 100,
+    Z,
+    n0,
+    n_fpc, n_required,
+    RR * 100, n_to_call
+  )
+  
+  invisible(list(
+    Z = Z,
+    n0 = n0,
+    n_fpc = n_fpc,
+    n_required = n_required,
+    n_to_call = n_to_call,
+    message = msg
+  ))
+}
+
+  
+
+res <- sample_size_prop(
+  N   = 54,
+  p   = 0.70,
+  E   = 0.05,
+  conf= 0.95,
+  RR  = 0.70
+)

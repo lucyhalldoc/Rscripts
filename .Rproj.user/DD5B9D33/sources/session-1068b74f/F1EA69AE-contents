@@ -1,0 +1,585 @@
+---
+title: "Workload Study results"
+author: "Lucy Hall"
+date: "2026-01-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+library(jsonlite)
+library(tidyverse)
+library(readxl)
+library(lubridate)
+library(tidyjson)
+library(zoo)
+library(DT)
+library(shiny)
+library(devtools)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(MVQuickGraphs)
+library(emmeans)
+library(multcompView)
+library(car)
+library(MASS)
+library(broom)
+
+library(DBI)
+library(odbc)
+library(dbplyr)
+library(tictoc)
+library(pacman)
+library(ggrepel)
+
+
+# Connection to Snowflake ####
+
+connection <- DBI::dbConnect(odbc::odbc(), 
+                           Driver = "SnowflakeDSIIDriver", 
+                           Server = "dnz_economics.australia-east.azure.snowflakecomputing.com", 
+                           Database = "bronze", 
+                           Schema = "WORKPLACE_PRODUCTIVITY",
+                           Role = "WORKPLACE_PRODUCTIVITY_READER",
+                           Warehouse = "compute_WH",
+                           UID = "lucy.hall@dairynz.co.nz",
+                           PWD = "",
+                           Authenticator = "externalbrowser",
+                           Tracing = 4)
+
+#Import as tibbles and assign####
+
+Daily_data <- tbl(connection, in_schema("WORKPLACE_PRODUCTIVITY", "DAILYDETAILS"))
+Daily_data <- as.data.frame(Daily_data)
+Daily_data <- Daily_data %>% filter(USERID != "6859cecb23339f433aa63a6f")
+
+Farm_codes <- read_excel("C:/Users/HallL/OneDrive - DairyNZ Limited/Documents - New Workplace Design/2025_26 1C Productivity/3 Farmer workload study/Completed data and forms/Farm codes.xlsx")
+Participant_intro_info <- read_excel("C:/Users/HallL/OneDrive - DairyNZ Limited/Documents - New Workplace Design/2025_26 1C Productivity/3 Farmer workload study/Completed data and forms/Cleaned data for analysis/Set up visit and calving/Participant intro info.xlsx")
+Participant_intro_info <- Participant_intro_info %>% left_join(Farm_codes, by = "Supply_number")
+
+Daily_data <- 
+Daily_data %>%
+  left_join(
+    Participant_intro_info %>%
+      dplyr::select(User_ID, Farm_code),
+    by = c("USERID" = "User_ID")
+  )
+
+daily_data_farm_summary <- Daily_data %>% 
+  filter(DURATIONINSECONDS == 86400) %>% 
+  group_by(Farm_code, CALENDARDATE) %>% 
+  summarise(
+    across(
+      c(19:31, 33:40),
+      ~ mean(.x, na.rm = TRUE),
+      .names = "{.col}_mean"
+    ),
+    .groups = "drop"
+  )
+
+daily_data_farm_summary$Farm_code <- as.factor(daily_data_farm_summary$Farm_code)
+
+```
+
+*This report is intended for only participants of the workload study in 2025/26 - please do not forward these results onto anyone else at this stage.*
+
+Thank you for your participation in the DairyNZ farmer workload study using Garmin watches. Below are some results that we hope you find interesting. 
+
+If you would like to find out which farm you are on, or would like an individual summary - please contact Lucy (lucy.hall@dairynz.co.nz)
+
+## Farm demographics
+
+
+
+## Daily average results over time by farm
+
+### Stress 
+
+The watch uses heart rate and heart rate variability to classify your stress into 3 categories - low, medium and high. There seems to be significant variability between farms - we plan to investigate this further to see if we can align the other data you have provided us with to identify why some farms are more stressed than others. We would also value your feedback on this data at the next visit. 
+
+
+```{r, echo = FALSE, message=FALSE, warning=FALSE}
+
+daily_data_farm_summary <- daily_data_farm_summary %>% 
+  mutate(medium_stress_minutes = MEDIUMSTRESSDURATIONINSECONDS_mean/60 )
+
+daily_data_farm_summary <- daily_data_farm_summary %>%
+  mutate(
+    date_num = as.numeric(CALENDARDATE)
+  )
+
+
+label_df_medium <- daily_data_farm_summary %>%
+  group_by(Farm_code) %>%
+  group_modify(~ {
+    df <- .x
+
+    # Skip farms with too few points for a stable loess
+    if (nrow(df) < 5) return(tibble())
+
+    fit <- loess(
+      medium_stress_minutes ~ date_num,
+      data = df,
+      span = 0.3
+    )
+
+    x_last <- max(df$date_num)
+
+    tibble(
+      CALENDARDATE = max(df$CALENDARDATE),
+      y = predict(fit, newdata = data.frame(date_num = x_last))
+    )
+  }) %>%
+  ungroup()
+
+
+daily_medium_stress <- ggplot(
+  daily_data_farm_summary,
+  aes(
+    x = CALENDARDATE,
+    y = medium_stress_minutes,
+    colour = Farm_code,
+    group = Farm_code
+  )
+) +
+  geom_smooth(
+    se = FALSE,
+    method = "loess",
+    span = 0.3,
+    linewidth = 1
+  ) +
+  geom_text(
+    data = label_df_medium,
+    aes(
+      x = CALENDARDATE,
+      y = y,
+      label = Farm_code,
+      colour = Farm_code
+    ),
+    hjust = 0,
+    size = 3,
+    show.legend = FALSE
+  ) +
+  scale_x_date(expand = expansion(mult = c(0.02, 0.12))) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+  coord_cartesian(ylim = c(0, 300)) +
+  theme_minimal() +
+  theme(
+    plot.margin = margin(t = 20, r = 10, b = 10, l = 10)
+  ) +
+  labs(
+    title = "Medium stress duration by farm over time",
+    x = "Date",
+    y = "Minutes of medium stress per day per person average",
+    colour = "Farm"
+  )
+
+
+
+print(daily_medium_stress)
+
+daily_data_farm_summary <- daily_data_farm_summary %>% 
+  mutate(high_stress_minutes = HIGHSTRESSDURATIONINSECONDS_mean/60 ) 
+
+
+label_df <- daily_data_farm_summary %>%
+  group_by(Farm_code) %>%
+  group_modify(~ {
+    df <- .x
+
+    # Guard against farms with too few points
+    if (nrow(df) < 5) return(tibble())
+
+    fit <- loess(
+      high_stress_minutes ~ date_num,
+      data = df,
+      span = 0.3
+    )
+
+    x_last <- max(df$date_num)
+
+    tibble(
+      CALENDARDATE = max(df$CALENDARDATE),
+      y = predict(fit, newdata = data.frame(date_num = x_last))
+    )
+  }) %>%
+  ungroup()
+
+
+daily_high_stress <- ggplot(
+  daily_data_farm_summary,
+  aes(
+    x = CALENDARDATE,
+    y = high_stress_minutes,
+    colour = Farm_code,
+    group = Farm_code
+  )
+) +
+  geom_smooth(
+    se = FALSE,
+    method = "loess",
+    span = 0.3,
+    linewidth = 1
+  ) +
+  geom_text(
+    data = label_df,
+    aes(
+      x = CALENDARDATE,
+      y = y,
+      label = Farm_code,
+      colour = Farm_code
+    ),
+    hjust = 0,
+    size = 3,
+    show.legend = FALSE
+  ) +
+  scale_x_date(expand = expansion(mult = c(0.02, 0.12))) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+  coord_cartesian(ylim = c(0, 175), clip = "on") +
+  
+theme(
+    plot.margin = margin(t = 20, r = 10, b = 10, l = 10)
+  ) +
+  theme_minimal() +
+  labs(
+    title = "High stress duration by farm over time",
+    x = "Date",
+    y = "Minutes of high stress per day per person average",
+    colour = "Farm"
+  )
+
+print(daily_high_stress)
+
+
+
+```
+
+## Activity
+
+The World Health Organisation's recommendations for healthy adults activity are 150 minutes of moderate activity or 75 minutes of vigorous activity PER WEEK - some farms are doing this per day. Whether this is too much activity for you individually will depend on your fitness level. Again, we will align this data with the other data you have given us to identify any factors which are increasing or decreasing activity on each farm.
+
+Previous studies 
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+
+daily_data_farm_summary <- daily_data_farm_summary %>% mutate(moderate_PA_mins = MODERATEINTENSITYDURATIONINSECONDS_mean/60)
+
+
+label_df_moderate_PA <- daily_data_farm_summary %>%
+  group_by(Farm_code) %>%
+  group_modify(~ {
+    df <- .x
+
+    # Skip farms with too few points for a stable loess
+    if (nrow(df) < 5) return(tibble())
+
+    fit <- loess(
+      moderate_PA_mins ~ date_num,
+      data = df,
+      span = 0.3
+    )
+
+    x_last <- max(df$date_num)
+
+    tibble(
+      CALENDARDATE = max(df$CALENDARDATE),
+      y = predict(fit, newdata = data.frame(date_num = x_last))
+    )
+  }) %>%
+  ungroup()
+
+
+daily_moderate_PA <- ggplot(
+  daily_data_farm_summary,
+  aes(
+    x = CALENDARDATE,
+    y = moderate_PA_mins,
+    colour = Farm_code,
+    group = Farm_code
+  )
+) +
+  geom_smooth(
+    se = FALSE,
+    method = "loess",
+    span = 0.3,
+    linewidth = 1
+  ) +
+  geom_text(
+    data = label_df_moderate_PA,
+    aes(
+      x = CALENDARDATE,
+      y = y,
+      label = Farm_code,
+      colour = Farm_code
+    ),
+    hjust = 0,
+    size = 3,
+    show.legend = FALSE
+  ) +
+  scale_x_date(expand = expansion(mult = c(0.02, 0.12))) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+  coord_cartesian(ylim = c(0, 175)) +
+  theme_minimal() +
+  theme(
+    plot.margin = margin(t = 20, r = 10, b = 10, l = 10)
+  ) +
+  labs(
+    title = "Moderate physical activity by farm over time",
+    x = "Date",
+    y = "Minutes of moderate physical activity per day per person average",
+    colour = "Farm"
+  )
+
+print(daily_moderate_PA)
+
+daily_data_farm_summary <- daily_data_farm_summary %>% mutate(vigorous_PA_mins = VIGOROUSINTENSITYDURATIONINSECONDS_mean/60)
+
+
+label_df_vigorous_PA <- daily_data_farm_summary %>%
+  group_by(Farm_code) %>%
+  group_modify(~ {
+    df <- .x
+
+    # Skip farms with too few points for a stable loess
+    if (nrow(df) < 5) return(tibble())
+
+    fit <- loess(
+      vigorous_PA_mins ~ date_num,
+      data = df,
+      span = 0.3
+    )
+
+    x_last <- max(df$date_num)
+
+    tibble(
+      CALENDARDATE = max(df$CALENDARDATE),
+      y = predict(fit, newdata = data.frame(date_num = x_last))
+    )
+  }) %>%
+  ungroup()
+
+
+daily_vigorous_activity <- ggplot(
+  daily_data_farm_summary,
+  aes(
+    x = CALENDARDATE,
+    y = vigorous_PA_mins,
+    colour = Farm_code,
+    group = Farm_code
+  )
+) +
+  geom_smooth(
+    se = FALSE,
+    method = "loess",
+    span = 0.3,
+    linewidth = 1
+  ) +
+  geom_text(
+    data = label_df_vigorous_PA,
+    aes(
+      x = CALENDARDATE,
+      y = y,
+      label = Farm_code,
+      colour = Farm_code
+    ),
+    hjust = 0,
+    size = 3,
+    show.legend = FALSE
+  ) +
+  scale_x_date(expand = expansion(mult = c(0.02, 0.12))) +
+  scale_y_continuous(expand = expansion(mult = c(0.02, 0.05))) +
+  coord_cartesian(ylim = c(0, 35)) +
+  theme_minimal() +
+  theme(
+    plot.margin = margin(t = 20, r = 10, b = 10, l = 10)
+  ) +
+  labs(
+    title = "Vigorous physical activity by farm over time",
+    x = "Date",
+    y = "Minutes of vigorous physical activity per day per person average",
+    colour = "Farm"
+  )
+
+
+
+
+print(daily_vigorous_activity)
+
+
+
+```
+
+
+## Stress and activity in relation to tasks
+
+### Calving tasks
+
+All data was collected between Monday 25th August and Sunday 31st August 2025.
+
+```{r echo = FALSE, message=FALSE, warning=FALSE}
+
+Health_log_data <- tbl(connection, in_schema("WORKPLACE_PRODUCTIVITY", "HEALTH_LOGS"))
+Health_log_data_calving_tasks <- Health_log_data %>% filter(TIMEPERIOD_STARTTIMEINSECONDS >= 1755954000) %>% filter(TIMEPERIOD_STARTTIMEINSECONDS < 1756638001)
+Health_log_data_calving_tasks <- as.data.frame(Health_log_data_calving_tasks)
+Health_log_data_calving_tasks$TIMEPERIOD_START_NZ <-
+  as.POSIXct(
+    Health_log_data_calving_tasks$TIMEPERIOD_STARTTIMEINSECONDS,
+    origin = "1970-01-01",
+    tz = "Pacific/Auckland"
+  )
+
+
+Calving_task_data_all_farms <- read_excel("C:/Users/HallL/OneDrive - DairyNZ Limited/Documents - New Workplace Design/2025_26 1C Productivity/3 Farmer workload study/Completed data and forms/Cleaned data for analysis/Set up visit and calving/Calving task data all farms.xlsx")
+
+
+Calving_task_data_all_farms <- Calving_task_data_all_farms %>%
+  mutate(
+    Date_Start_Time = as.POSIXct(Date_Start_Time, tz = "Pacific/Auckland"),
+    Date_End_Time   = as.POSIXct(Date_End_time,   tz = "Pacific/Auckland")
+  )
+
+
+calving_tasks <- Calving_task_data_all_farms %>%
+  left_join(Health_log_data_calving_tasks, by = c("User_ID" = "USERID")) %>%
+  filter(
+    TIMEPERIOD_START_NZ >= Date_Start_Time,
+     TIMEPERIOD_START_NZ <= Date_End_time
+  )
+
+
+calving_tasks_summary <- calving_tasks %>%
+  group_by(User_ID, Date, Task, Farm) %>%
+  summarise(
+    across(
+      19:37,
+      ~ mean(.x, na.rm = TRUE)
+    ),
+    .groups = "drop"
+  )
+
+
+calving_tasks_summary %>%
+  filter(STRESSDATA_AVGSTRESS != 0) %>%
+  ggplot(aes(
+    x = Farm,
+    y = STRESSDATA_AVGSTRESS,
+    fill = Farm
+  )) +
+  geom_col() +
+  facet_wrap(~ Task) +
+  labs(
+    x = "Farm",
+    y = "Average Stress",
+    fill = "Farm"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "none"
+  )
+
+
+```
+
+
+### Mating tasks
+
+All data was collected between Monday 3rd November and Sunday 9th November
+
+```{r}
+
+```
+
+
+### Mid lactation tasks
+
+All data was collected between 9th Febrauary to 15th February 
+
+```{r}
+
+```
+
+
+## Wellbeing scores 
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+
+Wellbeing_calving <- read_excel("C:/Users/HallL/OneDrive - DairyNZ Limited/Documents - New Workplace Design/2025_26 1C Productivity/3 Farmer workload study/Completed data and forms/Cleaned data for analysis/Set up visit and calving/Farmer workload wellbeing calving Anon.xlsx")
+
+Wellbeing_calving_weighted <- Wellbeing_calving %>%
+  mutate(across(c(5:11, 13, 15, 16), ~ .x * -1))
+
+Wellbeing_calving_weighted <- Wellbeing_calving_weighted %>% mutate(score = (rowSums(across(5:19))/15))
+
+Wellbeing_calving_weighted <- Wellbeing_calving_weighted %>% left_join(Farm_codes, by = "Supply_number")
+
+Wellbeing_calving_weighted_farm <- Wellbeing_calving_weighted %>% group_by(Farm_code) %>% summarise(Farm_wellbeing_score_average = mean(score))
+
+Wellbeing_calving_weighted_farm <- Wellbeing_calving_weighted_farm %>% mutate(Period = "Calving")
+
+##There appears to be a relationship between stress score and minutes of high stress over the calving period
+
+Wellbeing_mating <- read_excel("C:/Users/HallL/OneDrive - DairyNZ Limited/Documents - New Workplace Design/2025_26 1C Productivity/3 Farmer workload study/Completed data and forms/Mating data/Wellbeing data/Farmer workload wellbeing survey.xlsx")
+
+Wellbeing_mating <- Wellbeing_mating %>% dplyr::select(-Participant)
+
+Wellbeing_mating_weighted <- Wellbeing_mating %>% 
+   mutate(across(c(5:11, 13, 15, 17, 18), ~ .x * -1))
+
+Wellbeing_mating_weighted <- Wellbeing_mating_weighted %>% mutate(score = rowMeans(across(5:21), na.rm = TRUE))
+
+Wellbeing_mating_weighted <- Wellbeing_mating_weighted %>% left_join(Farm_codes, by = "Supply_number")
+
+Wellbeing_mating_weighted_farm <- Wellbeing_mating_weighted %>% group_by(Farm_code) %>% 
+  summarise(Farm_wellbeing_score_average = mean(score))
+
+Wellbeing_mating_weighted_farm <- Wellbeing_mating_weighted_farm %>% mutate(Period = "Mating")
+
+
+Wellbeing_mid_lac <- read_excel("C:/Users/HallL/OneDrive - DairyNZ Limited/Documents - New Workplace Design/2025_26 1C Productivity/3 Farmer workload study/Completed data and forms/Mid lactation data/Wellbeing data/Mid lac Farmer workload wellbeing survey.xlsx")
+
+Wellbeing_mid_lac <- Wellbeing_mid_lac %>% dplyr::select(-'Name")
+
+Wellbeing_mid_lac_weighted <- Wellbeing_mid_lac %>% 
+   mutate(across(c(5:11, 13, 15, 17, 18), ~ .x * -1))
+
+Wellbeing_mating_weighted <- Wellbeing_mating_weighted %>% mutate(score = rowMeans(across(5:21), na.rm = TRUE))
+
+Wellbeing_mating_weighted <- Wellbeing_mating_weighted %>% left_join(Farm_codes, by = "Supply_number")
+
+Wellbeing_mating_weighted_farm <- Wellbeing_mating_weighted %>% group_by(Farm_code) %>% 
+  summarise(Farm_wellbeing_score_average = mean(score))
+
+Wellbeing_mating_weighted_farm <- Wellbeing_mating_weighted_farm %>% mutate(Period = "Mating")
+
+
+Wellbeing_scores_combined <- rbind(Wellbeing_calving_weighted_farm, Wellbeing_mating_weighted_farm)
+
+Wellbeing_scores_combined$Farm_code <- as.factor(Wellbeing_scores_combined$Farm_code)
+
+
+
+Wellbeing_score_plot <- ggplot(
+  Wellbeing_scores_combined,
+  aes(
+    x = Period,
+    y = Farm_wellbeing_score_average,
+    group = Farm_code,
+    colour = Farm_code
+  )
+) +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  labs(
+    x = "Period",
+    y = "Score",
+    colour = "Farm"
+  )
+
+print(Wellbeing_score_plot)
+
+```
+
